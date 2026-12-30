@@ -26,6 +26,16 @@ st.markdown("""<style>
 <p>Compare LOOK, C-LOOK and an adaptive scheduler on the same request queue.</p></div>""",
             unsafe_allow_html=True)
 
+with st.expander("How it works (read this first)"):
+    st.markdown("""
+- The disk is a line of numbered cylinders. A moving head must travel to each requested one.
+- **LOOK** serves requests in one direction, then turns back and serves the rest.
+- **C-LOOK** serves in one direction, jumps to the farthest waiting request, then continues the same way.
+- **Adaptive** tests both on recent requests at the end of each sweep and picks one.
+
+**Steps:** choose your requests in the sidebar, read the result cards, then open Animation.
+""")
+
 with st.sidebar:
     st.header("Disk")
     disk_size = st.number_input("Number of cylinders", 10, 1_000_000, 200)
@@ -33,7 +43,7 @@ with st.sidebar:
     direction = 1 if st.radio("Initial direction", ["Up", "Down"], horizontal=True) == "Up" else -1
 
     st.header("Requests")
-    source = st.selectbox("Source", ["Generate", "Type a queue", "Upload CSV"])
+    source = st.selectbox("Source", ["Generate", "Type a queue"])
     requests = []
     if source == "Generate":
         kind = st.selectbox("Workload", ["Random", "Clustered", "Edge-heavy"])
@@ -48,15 +58,6 @@ with st.sidebar:
             requests = [(int(x), 0) for x in text.replace("\n", ",").split(",") if x.strip()]
         except ValueError:
             st.error("Use whole numbers separated by commas.")
-    else:
-        file = st.file_uploader("CSV columns: cylinder, arrival (optional)", type="csv")
-        if file:
-            try:
-                df = pd.read_csv(file)
-                arrivals = df["arrival"] if "arrival" in df else [0] * len(df)
-                requests = [(int(c), int(a)) for c, a in zip(df["cylinder"], arrivals)]
-            except (KeyError, ValueError):
-                st.error("The file needs a numeric 'cylinder' column, with no empty cells.")
 
     st.header("Adaptive mode")
     weight = st.slider("Fairness importance", 0.0, 1.0, 0.5,
@@ -64,7 +65,7 @@ with st.sidebar:
     window = st.slider("Recent requests to learn from", 2, 200, 20)
 
 if not requests:
-    st.info("Type a queue or upload a CSV in the sidebar to start.")
+    st.info("Type a queue in the sidebar to start.")
     st.stop()
 if any(not 0 <= c < disk_size or a < 0 for c, a in requests):
     st.error(f"Cylinders must be 0 to {disk_size - 1}, and arrival times cannot be negative.")
@@ -79,6 +80,12 @@ if all(a == 0 for _, a in requests):
     st.caption("All requests are waiting at the start, so LOOK is never worse here. "
                "Increase the arrival gap to see where C-LOOK helps.")
 
+seek = {n: r["Total seek"] for n, r in results.items()}
+gap_c = seek["C-LOOK"] - seek["LOOK"]
+st.write(f"In this run C-LOOK moved the head {abs(gap_c):,} cylinders "
+         f"{'more' if gap_c >= 0 else 'less'} than LOOK. {best} has the best combined score for "
+         f"movement and fairness (fairness importance: {weight:.0%}).")
+
 for col, (name, r) in zip(st.columns(3), results.items()):
     tag = " (best)" if name == best else ""
     col.markdown(f"""<div class="card{' best' if tag else ''}" style="--c:{COLORS[name]}">
@@ -90,6 +97,8 @@ for col, (name, r) in zip(st.columns(3), results.items()):
 table = pd.DataFrame({n: {m: r[m] for m in METRICS} | {"Score (lower is better)": score[n]}
                       for n, r in results.items()}).T
 st.dataframe(table.style.format("{:,.2f}").highlight_min(color="rgba(15,118,110,.25)"), width="stretch")
+st.caption("Total seek: distance the head travelled. Wait: head movement that passed before a "
+           "request was served. Std deviation: how uneven the waits are. Lower is better for all.")
 st.download_button("Download results (CSV)", table.to_csv(), "results.csv")
 
 anim_tab, path_tab, chart_tab, order_tab = st.tabs(["Animation", "Head movement", "Metric comparison", "Service order"])
