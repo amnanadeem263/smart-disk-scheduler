@@ -134,37 +134,58 @@ with order_tab:
 
 ANIMATION = """
 <div style="font-family:sans-serif;background:#fff;color:#12343b;padding:10px;border-radius:10px">
-<button id="play">Play</button> <button id="reset">Restart</button>
- Speed <input id="speed" type="range" min="1" max="20" value="3">
-<canvas id="c" style="width:100%;height:390px"></canvas></div>
+Algorithm <select id="algo"></select> <button id="play">Play</button> <button id="reset">Restart</button>
+ Speed <input id="speed" type="range" min="0.5" max="20" step="0.5" value="1">
+<canvas id="c" style="width:100%;height:600px"></canvas></div>
 <script>
 const D = __DATA__, c = document.getElementById("c"), g = c.getContext("2d");
 const play = document.getElementById("play");
 const steps = D.runs[0].path.length - 1;
 let p = 0, on = false, last = null;
+const sel = document.getElementById("algo");
+D.runs.forEach((r, i) => sel.add(new Option(r.name, i)));
+sel.onchange = () => { p = 0; on = false; play.textContent = "Play"; };
 function draw() {
-  const W = c.width = c.clientWidth; c.height = 390;
-  const x = v => 20 + v / (D.size - 1) * (W - 40);
-  const k = Math.min(Math.floor(p), steps), f = p - k;
-  D.runs.forEach((r, i) => {
-    const y = 80 + i * 125, path = r.path;
-    const next = path[Math.min(k + 1, steps)];
-    const pos = path[k] + (next - path[k]) * f;
-    let moved = Math.abs(pos - path[k]);
-    for (let j = 1; j <= k; j++) moved += Math.abs(path[j] - path[j - 1]);
-    g.fillStyle = "#12343b"; g.font = "14px sans-serif";
-    g.fillText(r.name + "   served " + k + " of " + steps + "   head moved " + Math.round(moved), 20, y - 45);
-    g.fillStyle = "#bbb"; g.fillRect(20, y, W - 40, 2);
-    path.slice(1).forEach((v, j) => {
-      g.beginPath(); g.arc(x(v), y, 5, 0, 7);
-      g.strokeStyle = g.fillStyle = r.color;
-      if (j < k) g.fill(); else g.stroke();
-    });
-    g.fillStyle = r.color; g.beginPath();
-    g.moveTo(x(pos), y - 8); g.lineTo(x(pos) - 8, y - 26); g.lineTo(x(pos) + 8, y - 26); g.fill();
-    g.fillText("head at " + Math.round(pos), Math.min(x(pos), W - 90), y + 25);
-    if (k > 0) g.fillText("last served " + path[k], 20, y + 45);
+  const W = c.width = c.clientWidth; c.height = 600;
+  const run = D.runs[+sel.value], path = run.path;
+  const k = Math.min(Math.floor(p), steps), f = k < steps ? p - k : 0;
+  const X = v => 50 + v / (D.size - 1) * (W - 90), Y = j => 130 + j / steps * 420;
+  const jump = j => run.name === "C-LOOK" && (path[j + 1] - path[j]) * D.dir < 0;
+  const line = (a, b, d, e) => { g.beginPath(); g.moveTo(a, b); g.lineTo(d, e); g.stroke(); };
+  const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  g.textAlign = "center"; g.font = "12px sans-serif"; g.lineWidth = 1; g.strokeStyle = "#d0d7de";
+  for (let q = 0; q <= 8; q++) {
+    const v = Math.round((D.size - 1) * q / 8);
+    line(X(v), 115, X(v), 550); g.fillStyle = "#6e7781"; g.fillText(v, X(v), 108);
+  }
+  g.fillStyle = "#f6f8fa"; g.fillRect(X(0), 54, X(D.size - 1) - X(0), 16);
+  g.strokeStyle = "#6e7781"; g.strokeRect(X(0), 54, X(D.size - 1) - X(0), 16);
+  g.lineWidth = 2;
+  path.slice(1).forEach((v, j) => {
+    g.strokeStyle = j < k ? "#2da44e" : "#6e7781"; line(X(v), 54, X(v), 70);
   });
+  let cur = path[0], moved = 0;
+  for (let j = 0; j <= Math.min(k, steps - 1); j++) {
+    const part = j < k ? 1 : f, a = path[j];
+    cur = a + (path[j + 1] - a) * part;
+    moved += Math.abs(cur - a);
+    g.strokeStyle = jump(j) ? "#fb8500" : run.color; g.setLineDash(jump(j) ? [7, 5] : []);
+    line(X(a), Y(j), X(cur), Y(j + part)); g.setLineDash([]);
+    if (part === 1) {
+      g.fillStyle = run.color; dot(X(path[j + 1]), Y(j + 1), 4);
+      if (steps <= 25) g.fillText(path[j + 1], X(path[j + 1]) + 18, Y(j + 1) + 4);
+    }
+  }
+  if (k >= steps) cur = path[steps];
+  g.fillStyle = "#000"; dot(X(path[0]), Y(0), 5); g.fillText("start " + path[0], X(path[0]), Y(0) - 8);
+  g.fillStyle = "#ffd33d"; dot(X(cur), Y(k + f), 8); g.strokeStyle = "#000"; g.stroke();
+  g.fillStyle = "#d1242f"; g.beginPath();
+  g.moveTo(X(cur) - 8, 36); g.lineTo(X(cur) + 8, 36); g.lineTo(X(cur), 54); g.fill();
+  g.fillText(Math.round(cur), X(cur), 86);
+  g.fillStyle = "#12343b"; g.font = "bold 14px sans-serif";
+  g.fillText(run.name + ": served " + k + " of " + steps + ", head moved " + Math.round(moved), W / 2, 18);
+  g.font = "12px sans-serif";
+  g.fillText("Across: cylinder number. Down: each step. Orange dashed line: C-LOOK jump.", W / 2, 580);
 }
 function tick(t) {
   if (on && last !== null) p = Math.min(steps, p + (t - last) / 1000 * document.getElementById("speed").value);
@@ -179,8 +200,7 @@ requestAnimationFrame(tick);
 """
 
 with anim_tab:
-    st.write("Press Play. A filled circle is a served request, an empty circle is not served yet. "
-             "All three advance one request at a time.")
-    data = {"size": disk_size, "runs": [{"name": n, "color": COLORS[n], "path": r["path"]}
+    st.write("Choose an algorithm, then press Play to follow the disk head.")
+    data = {"size": disk_size, "dir": direction, "runs": [{"name": n, "color": COLORS[n], "path": r["path"]}
                                         for n, r in results.items()]}
-    st.iframe(ANIMATION.replace("__DATA__", json.dumps(data)), height=460)
+    st.iframe(ANIMATION.replace("__DATA__", json.dumps(data)), height=670)
