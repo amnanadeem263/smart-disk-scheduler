@@ -1,3 +1,5 @@
+import json
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
@@ -7,9 +9,22 @@ from scheduler import make_workload, scores, simulate
 COLORS = {"LOOK": "#0f766e", "C-LOOK": "#d97706", "Adaptive": "#6d28d9"}
 METRICS = ["Total seek", "Average wait", "Maximum wait", "Variance", "Std deviation"]
 
-st.set_page_config(page_title="Smart Disk Scheduler", layout="wide")
-st.title("Smart Disk Scheduler")
-st.write("Compare LOOK, C-LOOK and an adaptive scheduler on the same request queue.")
+st.set_page_config(page_title="Smart Disk Scheduler", page_icon="💽", layout="wide")
+plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "font.size": 10})
+st.markdown("""<style>
+.banner {background:#12343b; color:#fff; padding:1.6rem 2rem; border-radius:14px; margin-bottom:1.2rem}
+.banner h1 {color:#fff; margin:0; padding:0; font-size:2rem}
+.banner p {margin:.4rem 0 0; color:#cfe3e1}
+.card {border:1px solid rgba(128,128,128,.3); border-top:6px solid var(--c); border-radius:10px;
+       padding:1rem 1.2rem; margin-bottom:1rem}
+.card.best {background:rgba(15,118,110,.10); border-color:var(--c)}
+.card h3 {margin:0; padding:0; font-size:1.1rem}
+.card .big {font-size:2.2rem; font-weight:700; color:var(--c)}
+.card div {line-height:1.7}
+</style>
+<div class="banner"><h1>Smart Disk Scheduler</h1>
+<p>Compare LOOK, C-LOOK and an adaptive scheduler on the same request queue.</p></div>""",
+            unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("Disk")
@@ -59,20 +74,25 @@ results = {name: simulate(requests, head, direction, name, weight, window) for n
 score = scores(results, weight)
 best = min(score, key=score.get)
 
-st.subheader(f"Best for this queue: {best}")
+st.success(f"**Best for this queue: {best}**")
 if all(a == 0 for _, a in requests):
     st.caption("All requests are waiting at the start, so LOOK is never worse here. "
                "Increase the arrival gap to see where C-LOOK helps.")
 
 for col, (name, r) in zip(st.columns(3), results.items()):
-    col.metric(f"{name}: total seek (cylinders)", f"{r['Total seek']:,}")
+    tag = " (best)" if name == best else ""
+    col.markdown(f"""<div class="card{' best' if tag else ''}" style="--c:{COLORS[name]}">
+<h3>{name}{tag}</h3><div class="big">{r['Total seek']:,}</div><div>cylinders of total seek</div>
+<div>Average wait: <b>{r['Average wait']:,.1f}</b></div>
+<div>Maximum wait: <b>{r['Maximum wait']:,}</b></div>
+<div>Std deviation: <b>{r['Std deviation']:,.1f}</b></div></div>""", unsafe_allow_html=True)
 
 table = pd.DataFrame({n: {m: r[m] for m in METRICS} | {"Score (lower is better)": score[n]}
                       for n, r in results.items()}).T
-st.dataframe(table.style.format("{:,.2f}"), width="stretch")
+st.dataframe(table.style.format("{:,.2f}").highlight_min(color="rgba(15,118,110,.25)"), width="stretch")
 st.download_button("Download results (CSV)", table.to_csv(), "results.csv")
 
-path_tab, chart_tab, order_tab = st.tabs(["Head movement", "Metric comparison", "Service order"])
+anim_tab, path_tab, chart_tab, order_tab = st.tabs(["Animation", "Head movement", "Metric comparison", "Service order"])
 with path_tab:
     fig, axes = plt.subplots(3, 1, figsize=(10, 9), sharex=True)
     for ax, (name, r) in zip(axes, results.items()):
@@ -81,6 +101,7 @@ with path_tab:
         ax.set_ylabel("Cylinder")
         ax.set_ylim(-disk_size * 0.03, disk_size * 1.03)
         ax.grid(alpha=0.25)
+        ax.fill_between(range(len(r["path"])), r["path"], color=COLORS[name], alpha=0.08)
     axes[-1].set_xlabel("Requests served")
     fig.tight_layout()
     st.pyplot(fig)
@@ -90,6 +111,8 @@ with chart_tab:
     for ax, metric in zip(axes, METRICS[:4]):
         ax.bar(list(results), [r[metric] for r in results.values()], color=list(COLORS.values()))
         ax.set_title(metric)
+        ax.bar_label(ax.containers[0], fmt="{:,.0f}")
+        ax.margins(y=0.15)
     fig.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
@@ -99,3 +122,56 @@ with order_tab:
         st.code(" → ".join(map(str, [head] + r["order"])), language=None)
     picks = results["Adaptive"]["choices"]
     st.write(f"Adaptive chose LOOK {picks.count('LOOK')} times and C-LOOK {picks.count('C-LOOK')} times.")
+
+ANIMATION = """
+<div style="font-family:sans-serif;background:#fff;color:#12343b;padding:10px;border-radius:10px">
+<button id="play">Play</button> <button id="reset">Restart</button>
+ Speed <input id="speed" type="range" min="1" max="20" value="3">
+<canvas id="c" style="width:100%;height:390px"></canvas></div>
+<script>
+const D = __DATA__, c = document.getElementById("c"), g = c.getContext("2d");
+const play = document.getElementById("play");
+const steps = D.runs[0].path.length - 1;
+let p = 0, on = false, last = null;
+function draw() {
+  const W = c.width = c.clientWidth; c.height = 390;
+  const x = v => 20 + v / (D.size - 1) * (W - 40);
+  const k = Math.min(Math.floor(p), steps), f = p - k;
+  D.runs.forEach((r, i) => {
+    const y = 80 + i * 125, path = r.path;
+    const next = path[Math.min(k + 1, steps)];
+    const pos = path[k] + (next - path[k]) * f;
+    let moved = Math.abs(pos - path[k]);
+    for (let j = 1; j <= k; j++) moved += Math.abs(path[j] - path[j - 1]);
+    g.fillStyle = "#12343b"; g.font = "14px sans-serif";
+    g.fillText(r.name + "   served " + k + " of " + steps + "   head moved " + Math.round(moved), 20, y - 45);
+    g.fillStyle = "#bbb"; g.fillRect(20, y, W - 40, 2);
+    path.slice(1).forEach((v, j) => {
+      g.beginPath(); g.arc(x(v), y, 5, 0, 7);
+      g.strokeStyle = g.fillStyle = r.color;
+      if (j < k) g.fill(); else g.stroke();
+    });
+    g.fillStyle = r.color; g.beginPath();
+    g.moveTo(x(pos), y - 8); g.lineTo(x(pos) - 8, y - 26); g.lineTo(x(pos) + 8, y - 26); g.fill();
+    g.fillText("head at " + Math.round(pos), Math.min(x(pos), W - 90), y + 25);
+    if (k > 0) g.fillText("last served " + path[k], 20, y + 45);
+  });
+}
+function tick(t) {
+  if (on && last !== null) p = Math.min(steps, p + (t - last) / 1000 * document.getElementById("speed").value);
+  last = t;
+  if (p >= steps) { on = false; play.textContent = "Play"; }
+  draw(); requestAnimationFrame(tick);
+}
+play.onclick = () => { if (p >= steps) p = 0; on = !on; play.textContent = on ? "Pause" : "Play"; };
+document.getElementById("reset").onclick = () => { p = 0; on = false; play.textContent = "Play"; };
+requestAnimationFrame(tick);
+</script>
+"""
+
+with anim_tab:
+    st.write("Press Play. A filled circle is a served request, an empty circle is not served yet. "
+             "All three advance one request at a time.")
+    data = {"size": disk_size, "runs": [{"name": n, "color": COLORS[n], "path": r["path"]}
+                                        for n, r in results.items()]}
+    st.iframe(ANIMATION.replace("__DATA__", json.dumps(data)), height=460)
